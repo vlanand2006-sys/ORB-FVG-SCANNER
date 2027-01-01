@@ -24,11 +24,12 @@ for _candidate in (_HERE.parent.parent / "backend", Path("/app/backend")):
     if _candidate.exists() and str(_candidate) not in sys.path:
         sys.path.insert(0, str(_candidate))
 
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db import init_db, session_scope
+from app.db import get_engine, init_db, session_scope
 from app.models import WorkerHeartbeatRecord
 from app.services.scanner import ScannerService
 from app.services.settings_service import load_effective_settings
@@ -125,6 +126,54 @@ def _interruptible_sleep(seconds: int) -> None:
         time.sleep(min(1.0, max(0.1, deadline - time.monotonic())))
 
 
+def validate_database_target(cfg, engine=None) -> tuple[str, str, bool]:
+    """Validate database target and emit safe, non-secret startup logs.
+
+    Returns (source_var, dialect_name, connected).
+    Raises RuntimeError immediately when WORKER_REQUIRE_POSTGRES=true and PostgreSQL is not configured.
+    """
+    source_var = cfg.database_url_source
+    target_engine = engine if engine is not None else get_engine()
+    dialect_name = target_engine.dialect.name
+
+    logger.info("Database source variable: %s", source_var)
+    logger.info("Database dialect: %s", dialect_name)
+
+    if cfg.worker_require_postgres and (
+        source_var == "LOCAL_SQLITE_DEFAULT" or dialect_name != "postgresql"
+    ):
+        logger.error(
+            "PostgreSQL required (WORKER_REQUIRE_POSTGRES=true), but resolved source=%s dialect=%s. "
+            "Refusing to fall back to SQLite.",
+            source_var,
+            dialect_name,
+        )
+        raise RuntimeError(
+            "WORKER_REQUIRE_POSTGRES=true requires DATABASE_URL or "
+            "ORB_FVG_SCREENER_DB_DATABASE_URL pointing to PostgreSQL (refusing SQLite fallback)."
+        )
+
+    connected = False
+    try:
+        with target_engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        connected = True
+    except Exception as exc:
+        logger.error(
+            "Database connectivity check failed (source=%s, dialect=%s, error_type=%s).",
+            source_var,
+            dialect_name,
+            type(exc).__name__,
+        )
+        if cfg.worker_require_postgres:
+            raise RuntimeError(
+                f"PostgreSQL connectivity check failed (source={source_var}, error_type={type(exc).__name__})."
+            ) from exc
+
+    logger.info("PostgreSQL connected: %s", connected if dialect_name == "postgresql" else False)
+    return source_var, dialect_name, connected
+
+
 def main() -> None:
     signal.signal(signal.SIGTERM, _handle_shutdown)
     signal.signal(signal.SIGINT, _handle_shutdown)
@@ -133,6 +182,7 @@ def main() -> None:
     instance_id = os.environ.get("WORKER_INSTANCE_ID") or f"{os.uname().nodename if hasattr(os, 'uname') else 'local'}-{uuid.uuid4().hex[:8]}"
     logger.info("Starting %s (instance_id=%s)", WORKER_NAME, instance_id)
 
+    validate_database_target(cfg)
     init_db()
     scanner = ScannerService()
     initial_bootstrap_done = False

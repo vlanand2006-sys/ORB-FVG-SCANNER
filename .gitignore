@@ -25,8 +25,18 @@ frontend/next-env.d.ts
 *.sqlite
 *.sqlite3
 
-# Logs & OS
+# Logs, desktop runtime & OS
+logs/
 *.log
+*.pid
+*.dmp
+desktop/runtime/
+desktop/build/
+desktop/dist/
+*.spec
+*.exe
+*.msi
+frontend/.env*.local
 .DS_Store
 Thumbs.db
 .vercel/

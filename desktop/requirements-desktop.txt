@@ -1,0 +1,3 @@
+# Optional Windows desktop shell dependency (primary native WebView2 window).
+# If omitted, desktop/launcher.py automatically falls back to tkinter + default browser.
+pywebview>=5.0,<6.0

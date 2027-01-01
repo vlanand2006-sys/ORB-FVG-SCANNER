@@ -37,6 +37,55 @@ A standalone, full-stack NSE stock screener implementing the TradingView Pine Sc
 
 ---
 
+## Windows Desktop Application Setup (Fresh Clone on Another PC)
+
+The desktop launcher lives inside this existing repository under `desktop/` and reuses the existing Next.js dashboard, FastAPI backend, and `worker/worker.py`.
+
+### Prerequisites
+- Windows 10/11
+- Git
+- Python 3.12+
+- Node.js 20+
+- *(Optional)* Microsoft Edge WebView2 Runtime (preinstalled on Windows 11) + `pywebview` for the native desktop window. If unavailable, the launcher automatically falls back to the built-in `tkinter` control panel + default browser.
+
+### 1. Clone and run one-time setup
+```powershell
+git clone https://github.com/vlanand2006-sys/ORB-FVG-SCANNER.git
+cd ORB-FVG-SCANNER
+powershell -ExecutionPolicy Bypass -File .\desktop\setup-windows.ps1
+```
+*(Pass `-SkipDesktopPip` to skip installing optional `pywebview` and use the built-in `tkinter` + browser fallback.)*
+
+### 2. Configure `.env` (never commit `.env`)
+`setup-windows.ps1` copies `.env.example` to `.env` with placeholders only.
+- **Default `neon-worker` mode:** Add your pooled Neon PostgreSQL URL to `.env` as:
+  ```env
+  ORB_FVG_SCREENER_DB_DATABASE_URL=<your-neon-pooled-connection-string>
+  ```
+  `neon-worker` mode sets `WORKER_REQUIRE_POSTGRES=true` and **never silently falls back to SQLite**.
+- **Optional `local` mode:** Leave database URLs blank and pass `-Mode local` to use SQLite WAL offline with local FastAPI + worker + Next.js.
+
+### 3. Launch the desktop application
+```powershell
+# Default: Neon worker + hosted Next.js dashboard (pywebview -> tkinter/browser fallback)
+powershell -ExecutionPolicy Bypass -File .\desktop\start-desktop.ps1
+
+# Optional: force tkinter + default browser UI
+powershell -ExecutionPolicy Bypass -File .\desktop\start-desktop.ps1 -Ui tk
+
+# Optional: local offline SQLite full stack
+powershell -ExecutionPolicy Bypass -File .\desktop\start-desktop.ps1 -Mode local
+
+# Optional: validate config/lock/UI without starting background processes
+powershell -ExecutionPolicy Bypass -File .\desktop\start-desktop.ps1 -CheckOnly
+
+# Optional: one-off after-hours test scan
+powershell -ExecutionPolicy Bypass -File .\desktop\start-desktop.ps1 -TestNow
+```
+An OS-level single-instance lock (`desktop/runtime/worker.lock`) prevents duplicate worker processes alongside the Neon `worker_heartbeat` lease. Closing the window (or pressing `Ctrl+C`) stops child processes and releases the DB lease gracefully.
+
+---
+
 ## Local Development Setup
 
 ### Quick Start on Windows (SQLite, no Vercel/Neon/Docker needed)

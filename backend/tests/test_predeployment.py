@@ -289,3 +289,63 @@ def test_sqlite_wal_and_default_path_shared(tmp_path: Path) -> None:
     with engine.connect() as conn:
         mode = conn.execute(text("PRAGMA journal_mode;")).scalar()
         assert str(mode).lower() == "wal"
+
+
+def test_worker_require_postgres_blocks_sqlite_and_logs_safely(caplog) -> None:
+    import logging
+    import pytest
+
+    # 1. Missing DB env var (LOCAL_SQLITE_DEFAULT) -> MUST raise RuntimeError
+    cfg_default = Settings(_env_file=None, WORKER_REQUIRE_POSTGRES=True)
+    sqlite_eng = build_engine("sqlite+pysqlite:///:memory:")
+    with pytest.raises(RuntimeError, match="WORKER_REQUIRE_POSTGRES=true"):
+        worker_mod.validate_database_target(cfg_default, engine=sqlite_eng)
+
+    # 2. Explicit sqlite:// URL -> MUST raise RuntimeError
+    cfg_sqlite = Settings(
+        _env_file=None,
+        DATABASE_URL="sqlite+pysqlite:///./local.db",
+        WORKER_REQUIRE_POSTGRES=True,
+    )
+    with pytest.raises(RuntimeError, match="WORKER_REQUIRE_POSTGRES=true"):
+        worker_mod.validate_database_target(cfg_sqlite, engine=sqlite_eng)
+
+    # 3. Neon prefixed PostgreSQL URL with mocked healthy connection -> passes and logs NO secrets
+    dummy_secret = "SUPER_SECRET_PASSWORD_DO_NOT_LOG"
+    cfg_neon = Settings(
+        _env_file=None,
+        ORB_FVG_SCREENER_DB_DATABASE_URL=f"postgresql://dummy_user:{dummy_secret}@ep-cool-pooler.neon.tech/neondb?sslmode=require",
+        WORKER_REQUIRE_POSTGRES=True,
+    )
+
+    class _FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def execute(self, _stmt):
+            return 1
+
+    class _FakeDialect:
+        name = "postgresql"
+
+    class _FakeEngine:
+        dialect = _FakeDialect()
+
+        def connect(self):
+            return _FakeConn()
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        src, dialect, connected = worker_mod.validate_database_target(cfg_neon, engine=_FakeEngine())
+    assert src == "ORB_FVG_SCREENER_DB_DATABASE_URL"
+    assert dialect == "postgresql"
+    assert connected is True
+    log_text = caplog.text
+    assert "ORB_FVG_SCREENER_DB_DATABASE_URL" in log_text
+    assert "postgresql" in log_text
+    assert "PostgreSQL connected: True" in log_text
+    assert dummy_secret not in log_text
+    assert "dummy_user" not in log_text

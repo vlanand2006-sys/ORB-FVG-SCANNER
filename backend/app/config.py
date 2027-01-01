@@ -98,6 +98,7 @@ class Settings(BaseSettings):
     worker_interval_seconds: int = Field(default=60, ge=15, alias="WORKER_INTERVAL_SECONDS")
     worker_off_hours_sleep_seconds: int = Field(default=300, ge=30, alias="WORKER_OFF_HOURS_SLEEP_SECONDS")
     worker_ignore_market_hours: bool = Field(default=False, alias="WORKER_IGNORE_MARKET_HOURS")
+    worker_require_postgres: bool = Field(default=False, alias="WORKER_REQUIRE_POSTGRES")
 
     # Security & CORS
     admin_api_key: str = Field(default="", alias="ADMIN_API_KEY")
