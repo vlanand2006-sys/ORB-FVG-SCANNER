@@ -1,0 +1,2 @@
+# Worker shares backend dependencies (installed from backend/requirements.txt in Dockerfile).
+-r ../backend/requirements.txt

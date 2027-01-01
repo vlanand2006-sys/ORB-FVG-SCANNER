@@ -1,0 +1,113 @@
+# ORB + FVG Retest Screener (NSE)
+
+A standalone, full-stack NSE stock screener implementing the TradingView Pine Script v6 strategy **"ORB + FVG Retest (NSE)"** across **Moneycontrol Volume Shockers** stocks.
+
+> **Disclaimer:** This application is for stock selection and informational signal monitoring **only**. It does not execute orders, connect to any broker, or provide paper-trading execution. Yahoo Finance intraday OHLCV data is **not guaranteed real-time**. Reference prices, stop losses, targets, and quantities are informational calculations based on completed retest candle closes, not executable fills.
+
+---
+
+## Architecture
+
+- **Strategy Engine (`backend/app/strategy/`)**: Exact Python port of the Pine Script v6 rules (`Asia/Kolkata`, `09:15–09:30` ORB, `09:30–14:30` entry window, `15:10–15:30` exit marker, daily reset, session `VWAP(hlc3)`, `ta.sma(volume, 20)[2]` volume baseline with `1.5×` multiplier, exact FVG definitions, 6-candle retest expiry, invalidation rules, and first confirmed setup per symbol per day).
+- **Discovery & Market Data (`backend/app/providers/`)**:
+  - **Moneycontrol Volume Shockers**: Parses the legitimately accessible public SSR page (`https://www.moneycontrol.com/stocks/market-stats/volume-shockers-nse/`) via `__NEXT_DATA__` (with HTML table fallback). Preserves ranking, deduplicates symbols, and maintains a cumulative intraday watchlist so active setups are never dropped if a stock leaves the latest snapshot. *(Note: the public SSR page currently exposes 50 ranked NIFTY 500 records per snapshot; access restrictions on internal APIs are respected and never bypassed.)*
+  - **NSE Universe Tagging**: Official `ind_nifty500list.csv` and `ind_nifty100list.csv` CSVs from `archives.nseindia.com` with TTL caching.
+  - **Yahoo Finance OHLCV**: Batched & cached `.NS` candles (`1m`, `5m`, `15m`; default `5m`), filtered strictly to completed candles in `Asia/Kolkata`, with extra lookback days so `ta.sma(volume, 20)[2]` is warmed up before 09:30 AM IST. Surfaces stale-data warnings and never fabricates missing candles.
+- **Database (`backend/app/models.py`)**: SQLAlchemy 2.0 PostgreSQL-first schema with unique constraints on:
+  - `stocks` (`symbol` unique)
+  - `candles` (`symbol, timeframe, timestamp` unique)
+  - `orb_levels` (`symbol, timeframe, session_date` unique)
+  - `fvg_setups` (`symbol, timeframe, session_date, confirm_time, direction` unique)
+  - `scanner_states` (`symbol, timeframe, session_date` unique — persists active setups across restarts)
+  - `confirmed_signals` (`symbol, timeframe, session_date` unique — prevents duplicate BUY/SELL signals)
+  - `worker_heartbeat` (lease-based singleton lock preventing duplicate workers)
+  - `app_settings` (configurable ₹200–₹7,000 price filter and strategy parameters)
+- **API (`backend/main.py`, `backend/app/api/routes.py`)**: FastAPI endpoints:
+  - `GET /api/health`
+  - `GET /api/stocks`
+  - `GET /api/scanner`
+  - `GET /api/stock/{symbol}`
+  - `GET /api/chart/{symbol}`
+  - `GET /api/market-status`
+  - `GET /api/settings`
+  - `POST /api/admin/refresh` (protected via `X-Admin-Key` when `ADMIN_API_KEY` is set)
+  - `PUT /api/admin/settings` (protected via `X-Admin-Key` when `ADMIN_API_KEY` is set)
+- **Background Worker (`worker/worker.py`)**: Runs during NSE market hours (`09:15–15:30 IST`), updates completed candles and strategy states, handles `SIGTERM`/`SIGINT` gracefully, uses a DB lease to avoid duplicate instances, and resumes safely after restarts.
+- **Frontend (`frontend/`)**: Next.js (App Router) + TypeScript + Tailwind CSS + Lightweight Charts v4 dark trading terminal UI with responsive table, KPI filter cards, sorting, stock detail drawer, and mobile-friendly `/stock/[symbol]` chart page.
+
+---
+
+## Local Development Setup
+
+### Quick Start on Windows (SQLite, no Vercel/Neon/Docker needed)
+```powershell
+powershell -ExecutionPolicy Bypass -File d:\fvg_orb\orb-fvg-screener\start-screener.ps1
+```
+Optional flags:
+- `-ScanIntervalSeconds 30` (default `60`, minimum `15`)
+- `-BackendPort 8010` (auto-falls back from `8000` to `8010` if `8000` is busy)
+- `-FrontendPort 3000`
+- `-IgnoreMarketHours` (force continuous scans outside Mon–Fri `09:15–15:30` IST)
+- `-DevMode` (use `next dev` instead of production `next start`)
+
+### 1. Environment variables
+```bash
+cp .env.example .env
+```
+For local testing without PostgreSQL, `DATABASE_URL` defaults to SQLite (`sqlite+pysqlite:///./orb_fvg_screener.db`). For full PostgreSQL parity locally, use `docker-compose.yml`.
+
+### 2. Backend & tests (Python 3.12+)
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
+pip install -r backend/requirements.txt pytest httpx
+
+cd backend
+pytest -v
+uvicorn main:app --reload --port 8000
+```
+
+### 3. Background worker
+```bash
+# In a second terminal from project root (set WORKER_IGNORE_MARKET_HOURS=true for after-hours smoke test)
+python worker/worker.py
+```
+
+### 4. Frontend (Next.js)
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Open `http://localhost:3000`. Next.js proxies `/api/*` to `http://127.0.0.1:8000` automatically during local dev.
+
+---
+
+## Vercel Deployment Guide (Verified Configuration)
+
+`vercel.json` uses Vercel's current **`services`** model (not the deprecated `experimentalServices`), explicit top-level **`rewrites`**, and **`daemons`** (beta) verified against official Vercel documentation:
+
+- **`services.frontend`**: Next.js app in `frontend/`.
+- **`services.backend`**: FastAPI ASGI app (`main:app`) in `backend/` (Python 3.12 default runtime, also pinned via `backend/.python-version` and `backend/pyproject.toml`).
+- **`rewrites`**: Routes `/api/(.*)` to `backend` and `/(.*)` to `frontend`.
+- **`daemons.scanner-worker`**: Containerized Python 3.12 background worker built with `root: "."` (so `backend/app` is inside the Docker build context; `.dockerignore` excludes `frontend/`, `node_modules/`, `.venv/`, and local DB files) and `entrypoint: "worker/Dockerfile"`, pinned to **`bom1` (Mumbai, India)** with 1 instance, `resources.requests.memory: "1Gi"` (validated against `https://openapi.vercel.sh/vercel.json`), and `60s` `terminationGracePeriodSeconds`.
+- **Neon PostgreSQL Integration**: Install **Neon Postgres** from the Vercel Marketplace. It automatically injects `DATABASE_URL` (pooled via PgBouncer) and `DATABASE_URL_UNPOOLED` (direct). Our `backend/app/config.py` normalizes `postgres://` and `postgresql://` URLs to `postgresql+psycopg://` automatically.
+
+### Important Plan Limitations, Beta Features & Potential Charges
+
+1. **Vercel Daemons is in Beta**:
+   - Fixed regional instance counts only (no auto-scaling during beta).
+   - Linux `amd64` container powered by `Dockerfile`.
+   - **Hobby Plan Quota**: Allows 1–2 GiB memory (1 vCPU), **5 Active CPU-hours/month**, and **420 GB-hours/month of Provisioned Memory** across all team projects.
+     - *Cost/Quota caveat:* Provisioned memory accrues continuously **even while idle** during off-market hours! A single `1024` MiB (1 GiB) daemon running 24/7 consumes **~720 GB-hours/month**, which **exceeds Hobby's 420 GB-hour free cap in ~17.5 days** and pauses the daemon until the next billing cycle.
+   - **Pro Plan**: Supports 1–8 GiB instances and up to 16 vCPUs / 32 GiB concurrent memory across projects; usage charges apply.
+   - *Mitigation option:* Scale down the daemon outside trading hours via `vercel daemons scale scanner-worker bom1=0` (and `bom1=1` pre-market), upgrade to Pro, or run the worker container on an external scheduler/VPS pointed at your Neon `DATABASE_URL`.
+2. **Vercel Services**: New projects created on/after July 6, 2026 must use `services` + top-level `rewrites` (configured here); `experimentalServices` is rejected for new projects.
+3. **Neon PostgreSQL**: Check Neon free-tier compute-hours/storage limits and autosuspend behavior when running a continuous worker that pings the database every 60s–300s (off-hours sleep is set to 300s by default to reduce wakeups).
+4. **Deployment Checklist (Verify Independently Before Marking Live)**:
+   - [ ] `GET /api/health` returns `database_ok: true`
+   - [ ] `GET /api/market-status` returns `Asia/Kolkata` status
+   - [ ] Neon tables exist (`stocks`, `candles`, `orb_levels`, `fvg_setups`, `scanner_states`, `confirmed_signals`, `worker_heartbeat`, `app_settings`)
+   - [ ] `vercel daemons list` / `vercel daemons inspect scanner-worker` shows active container in `bom1` and `worker_heartbeat.last_heartbeat_at` advances
+   - [ ] Frontend loads table, filters, sorting, and interactive `/stock/{symbol}` Lightweight Chart
+   - [ ] `ADMIN_API_KEY` is configured as a Vercel secret env var
