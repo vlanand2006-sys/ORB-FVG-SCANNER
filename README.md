@@ -90,8 +90,10 @@ Open `http://localhost:3000`. Next.js proxies `/api/*` to `http://127.0.0.1:8000
 - **`services.frontend`**: Next.js app in `frontend/`.
 - **`services.backend`**: FastAPI ASGI app (`main:app`) in `backend/` (Python 3.12 default runtime, also pinned via `backend/.python-version` and `backend/pyproject.toml`).
 - **`rewrites`**: Routes `/api/(.*)` to `backend` and `/(.*)` to `frontend`.
-- **`daemons.scanner-worker`**: Containerized Python 3.12 background worker built with `root: "."` and `entrypoint: "Dockerfile.worker"` (located at repo root so its directory `.` is the Docker build context; `.dockerignore` excludes `frontend/`, `node_modules/`, `.venv/`, and local DB files), pinned to **`bom1` (Mumbai, India)** with 1 instance, `resources.requests.memory: "1Gi"` (validated against `https://openapi.vercel.sh/vercel.json`), and `60s` `terminationGracePeriodSeconds`.
-- **Neon PostgreSQL Integration**: Install **Neon Postgres** from the Vercel Marketplace. It automatically injects `DATABASE_URL` (pooled via PgBouncer) and `DATABASE_URL_UNPOOLED` (direct). Our `backend/app/config.py` normalizes `postgres://` and `postgresql://` URLs to `postgresql+psycopg://` automatically.
+- **`daemons.scanner-worker` (Disabled on Hobby plan)**: Intentionally omitted from [vercel.json](vercel.json) so Hobby deployments do not run a 24/7 container and exceed the 420 GB-hr/month quota. Both [worker/worker.py](worker/worker.py) and root [Dockerfile.worker](Dockerfile.worker) remain intact so you can either:
+  - Run `worker/worker.py` locally or on an external host pointed at Neon `ORB_FVG_SCREENER_DB_DATABASE_URL` / `DATABASE_URL`, **or**
+  - Re-add the `daemons.scanner-worker` block (`root: "."`, `entrypoint: "Dockerfile.worker"`, `instances: { "bom1": 1 }`, `resources: { requests: { memory: "1Gi" } }`, `terminationGracePeriodSeconds: 60`) if you upgrade to Vercel Pro.
+- **Neon PostgreSQL Integration**: Install **Neon Postgres** from the Vercel Marketplace. Backend [config.py](backend/app/config.py) reads `DATABASE_URL`, then Neon's prefixed `ORB_FVG_SCREENER_DB_DATABASE_URL` (and `_UNPOOLED`), then falls back to local SQLite. All `postgres://` / `postgresql://` URLs are normalized to `postgresql+psycopg://` with `sslmode=require` preserved and PgBouncer-safe `prepare_threshold=None` on `-pooler` hosts.
 
 ### Important Plan Limitations, Beta Features & Potential Charges
 

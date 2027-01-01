@@ -19,20 +19,5 @@
       "source": "/(.*)",
       "destination": { "service": "frontend" }
     }
-  ],
-  "daemons": {
-    "scanner-worker": {
-      "root": ".",
-      "entrypoint": "Dockerfile.worker",
-      "instances": {
-        "bom1": 1
-      },
-      "resources": {
-        "requests": {
-          "memory": "1Gi"
-        }
-      },
-      "terminationGracePeriodSeconds": 60
-    }
-  }
+  ]
 }
