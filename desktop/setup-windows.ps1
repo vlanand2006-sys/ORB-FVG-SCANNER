@@ -7,10 +7,14 @@
 
 .PARAMETER SkipFrontendBuild
   Skip running `npm run build` in frontend/.
+
+.PARAMETER SkipShortcut
+  Skip automatically creating the "ORB-FVG Scanner" Windows Desktop shortcut.
 #>
 param(
   [switch]$SkipDesktopPip,
-  [switch]$SkipFrontendBuild
+  [switch]$SkipFrontendBuild,
+  [switch]$SkipShortcut
 )
 
 $ErrorActionPreference = "Stop"
@@ -79,11 +83,18 @@ if (-not (Test-Path $EnvFile) -and (Test-Path $EnvExample)) {
   Write-Host ".env already exists — preserved unchanged." -ForegroundColor Green
 }
 
+# 6. Create Windows Desktop shortcut "ORB-FVG Scanner" automatically (unless skipped)
+$ShortcutScript = Join-Path $Root "desktop\create-shortcut.ps1"
+if (-not $SkipShortcut -and (Test-Path $ShortcutScript)) {
+  Write-Host "Creating desktop shortcut 'ORB-FVG Scanner'..." -ForegroundColor Yellow
+  & powershell -NoProfile -ExecutionPolicy Bypass -File $ShortcutScript
+}
+
 Write-Host ""
 Write-Host "Setup complete!" -ForegroundColor Green
 Write-Host "Next steps:"
 Write-Host "  1. For default neon-worker mode: add your Neon pooled URL to .env as ORB_FVG_SCREENER_DB_DATABASE_URL"
-Write-Host "  2. Launch desktop app:"
+Write-Host "  2. Double-click the 'ORB-FVG Scanner' icon on your Desktop, OR run:"
 Write-Host "       powershell -ExecutionPolicy Bypass -File .\desktop\start-desktop.ps1"
 Write-Host "  3. Or run local SQLite mode (no Neon required):"
 Write-Host "       powershell -ExecutionPolicy Bypass -File .\desktop\start-desktop.ps1 -Mode local"

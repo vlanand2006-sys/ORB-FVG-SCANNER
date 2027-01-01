@@ -65,7 +65,24 @@ powershell -ExecutionPolicy Bypass -File .\desktop\setup-windows.ps1
   `neon-worker` mode sets `WORKER_REQUIRE_POSTGRES=true` and **never silently falls back to SQLite**.
 - **Optional `local` mode:** Leave database URLs blank and pass `-Mode local` to use SQLite WAL offline with local FastAPI + worker + Next.js.
 
-### 3. Launch the desktop application
+### 3. Desktop icon & shortcut (automatic during setup)
+`setup-windows.ps1` automatically creates a Windows Desktop shortcut named **`ORB-FVG Scanner`** using the custom multi-resolution icon at `desktop/assets/orb-fvg-scanner.ico` (source SVG + generator script live in `desktop/assets/`).
+
+- Double-clicking **`ORB-FVG Scanner`** on your Desktop launches `desktop/start-desktop.ps1` in default **`neon-worker`** mode silently (no manual PowerShell required).
+- Simply close the desktop window (**×**) to stop the worker gracefully and release the Neon database lease.
+- No credentials are stored inside the shortcut or installer scripts.
+
+To create, refresh, or remove the desktop shortcut manually at any time:
+```powershell
+# Create or update "ORB-FVG Scanner" on your Desktop
+powershell -ExecutionPolicy Bypass -File .\desktop\create-shortcut.ps1
+
+# Remove the shortcut
+powershell -ExecutionPolicy Bypass -File .\desktop\create-shortcut.ps1 -Remove
+```
+*(Pass `-SkipShortcut` to `setup-windows.ps1` if you do not want the shortcut created during setup.)*
+
+### 4. Launch from PowerShell (optional)
 ```powershell
 # Default: Neon worker + hosted Next.js dashboard (pywebview -> tkinter/browser fallback)
 powershell -ExecutionPolicy Bypass -File .\desktop\start-desktop.ps1
