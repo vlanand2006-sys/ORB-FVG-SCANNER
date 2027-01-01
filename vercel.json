@@ -23,7 +23,7 @@
   "daemons": {
     "scanner-worker": {
       "root": ".",
-      "entrypoint": "worker/Dockerfile",
+      "entrypoint": "Dockerfile.worker",
       "instances": {
         "bom1": 1
       },

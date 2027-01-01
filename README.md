@@ -90,7 +90,7 @@ Open `http://localhost:3000`. Next.js proxies `/api/*` to `http://127.0.0.1:8000
 - **`services.frontend`**: Next.js app in `frontend/`.
 - **`services.backend`**: FastAPI ASGI app (`main:app`) in `backend/` (Python 3.12 default runtime, also pinned via `backend/.python-version` and `backend/pyproject.toml`).
 - **`rewrites`**: Routes `/api/(.*)` to `backend` and `/(.*)` to `frontend`.
-- **`daemons.scanner-worker`**: Containerized Python 3.12 background worker built with `root: "."` (so `backend/app` is inside the Docker build context; `.dockerignore` excludes `frontend/`, `node_modules/`, `.venv/`, and local DB files) and `entrypoint: "worker/Dockerfile"`, pinned to **`bom1` (Mumbai, India)** with 1 instance, `resources.requests.memory: "1Gi"` (validated against `https://openapi.vercel.sh/vercel.json`), and `60s` `terminationGracePeriodSeconds`.
+- **`daemons.scanner-worker`**: Containerized Python 3.12 background worker built with `root: "."` and `entrypoint: "Dockerfile.worker"` (located at repo root so its directory `.` is the Docker build context; `.dockerignore` excludes `frontend/`, `node_modules/`, `.venv/`, and local DB files), pinned to **`bom1` (Mumbai, India)** with 1 instance, `resources.requests.memory: "1Gi"` (validated against `https://openapi.vercel.sh/vercel.json`), and `60s` `terminationGracePeriodSeconds`.
 - **Neon PostgreSQL Integration**: Install **Neon Postgres** from the Vercel Marketplace. It automatically injects `DATABASE_URL` (pooled via PgBouncer) and `DATABASE_URL_UNPOOLED` (direct). Our `backend/app/config.py` normalizes `postgres://` and `postgresql://` URLs to `postgresql+psycopg://` automatically.
 
 ### Important Plan Limitations, Beta Features & Potential Charges
