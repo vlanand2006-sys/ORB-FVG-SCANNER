@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -14,6 +15,26 @@ _DEFAULT_SQLITE_PATH = (Path(__file__).resolve().parents[1] / "orb_fvg_screener.
 _DEFAULT_SQLITE_URL = f"sqlite+pysqlite:///{_DEFAULT_SQLITE_PATH}"
 
 
+def normalize_database_url(raw_url: str) -> str:
+    """Normalize Postgres/Neon URLs for SQLAlchemy + psycopg3 while preserving SSL params."""
+    url = raw_url.strip()
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://") and "+psycopg" not in url and "+asyncpg" not in url:
+        url = "postgresql+psycopg://" + url[len("postgresql://") :]
+
+    if url.startswith("postgresql+psycopg://"):
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        query_params = dict(parse_qsl(parts.query, keep_blank_values=True))
+        if host.endswith(".neon.tech") and "sslmode" not in query_params:
+            query_params["sslmode"] = "require"
+            url = urlunsplit(
+                (parts.scheme, parts.netloc, parts.path, urlencode(query_params), parts.fragment)
+            )
+    return url
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
@@ -21,14 +42,22 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Database (absolute SQLite default so backend and worker always share the same local file)
-    database_url: str = Field(
-        default=_DEFAULT_SQLITE_URL,
+    # Database (checks DATABASE_URL, then Neon Vercel prefixed ORB_FVG_SCREENER_DB_DATABASE_URL, else local SQLite)
+    database_url: str | None = Field(
+        default=None,
         alias="DATABASE_URL",
+    )
+    neon_database_url: str | None = Field(
+        default=None,
+        alias="ORB_FVG_SCREENER_DB_DATABASE_URL",
     )
     database_url_unpooled: str | None = Field(
         default=None,
         alias="DATABASE_URL_UNPOOLED",
+    )
+    neon_database_url_unpooled: str | None = Field(
+        default=None,
+        alias="ORB_FVG_SCREENER_DB_DATABASE_URL_UNPOOLED",
     )
 
     # Strategy defaults (matching Pine Script v6 inputs)
@@ -78,25 +107,42 @@ class Settings(BaseSettings):
     )
 
     @property
+    def database_url_source(self) -> str:
+        """Non-secret identifier showing which database env var is active."""
+        if self.database_url and self.database_url.strip():
+            return "DATABASE_URL"
+        if self.neon_database_url and self.neon_database_url.strip():
+            return "ORB_FVG_SCREENER_DB_DATABASE_URL"
+        return "LOCAL_SQLITE_DEFAULT"
+
+    @property
     def normalized_database_url(self) -> str:
-        """Normalize Neon/Vercel postgres:// URLs for SQLAlchemy + psycopg3."""
-        url = self.database_url.strip()
-        if url.startswith("postgres://"):
-            return "postgresql+psycopg://" + url[len("postgres://") :]
-        if url.startswith("postgresql://") and "+psycopg" not in url and "+asyncpg" not in url:
-            return "postgresql+psycopg://" + url[len("postgresql://") :]
-        return url
+        """Resolve and normalize database URL (DATABASE_URL -> Neon prefixed -> local SQLite)."""
+        raw = (
+            self.database_url
+            if (self.database_url and self.database_url.strip())
+            else (
+                self.neon_database_url
+                if (self.neon_database_url and self.neon_database_url.strip())
+                else _DEFAULT_SQLITE_URL
+            )
+        )
+        return normalize_database_url(raw)
 
     @property
     def normalized_unpooled_url(self) -> str | None:
-        if not self.database_url_unpooled:
+        raw = (
+            self.database_url_unpooled
+            if (self.database_url_unpooled and self.database_url_unpooled.strip())
+            else (
+                self.neon_database_url_unpooled
+                if (self.neon_database_url_unpooled and self.neon_database_url_unpooled.strip())
+                else None
+            )
+        )
+        if not raw:
             return None
-        url = self.database_url_unpooled.strip()
-        if url.startswith("postgres://"):
-            return "postgresql+psycopg://" + url[len("postgres://") :]
-        if url.startswith("postgresql://") and "+psycopg" not in url and "+asyncpg" not in url:
-            return "postgresql+psycopg://" + url[len("postgresql://") :]
-        return url
+        return normalize_database_url(raw)
 
     @property
     def cors_origin_list(self) -> list[str]:

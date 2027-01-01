@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 
+from urllib.parse import urlsplit
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.config import get_settings
+from app.config import get_settings, normalize_database_url
 
 
 class Base(DeclarativeBase):
@@ -18,11 +20,7 @@ class Base(DeclarativeBase):
 
 def build_engine(database_url: str | None = None):
     settings = get_settings()
-    url = database_url or settings.normalized_database_url
-    if url.startswith("postgres://"):
-        url = "postgresql+psycopg://" + url[len("postgres://") :]
-    elif url.startswith("postgresql://") and "+psycopg" not in url and "+asyncpg" not in url:
-        url = "postgresql+psycopg://" + url[len("postgresql://") :]
+    url = normalize_database_url(database_url) if database_url else settings.normalized_database_url
 
     kwargs: dict = {
         "future": True,
@@ -36,6 +34,11 @@ def build_engine(database_url: str | None = None):
         kwargs["pool_size"] = 5
         kwargs["max_overflow"] = 5
         kwargs["pool_recycle"] = 300
+        # Neon pooled endpoints (-pooler) run PgBouncer in transaction mode;
+        # disabling psycopg3 server-side prepared statements avoids DuplicatePreparedStatement errors.
+        host = (urlsplit(url).hostname or "").lower()
+        if "-pooler" in host:
+            kwargs["connect_args"] = {"prepare_threshold": None}
     engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
         @event.listens_for(engine, "connect")

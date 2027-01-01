@@ -181,17 +181,55 @@ def test_worker_lease_prevents_duplicate_instances_and_allows_restart() -> None:
 
 
 def test_postgresql_neon_ddl_and_url_normalization() -> None:
-    # Verify Neon/Vercel postgres:// and postgresql:// URL normalization
-    s1 = Settings(DATABASE_URL="postgres://user:pass@ep-cool.neon.tech/neondb?sslmode=require")
-    assert s1.normalized_database_url.startswith("postgresql+psycopg://")
-    s2 = Settings(
-        DATABASE_URL="postgresql://user:pass@ep-cool-pooler.neon.tech/neondb?sslmode=require",
-        DATABASE_URL_UNPOOLED="postgresql://user:pass@ep-cool.neon.tech/neondb?sslmode=require",
-    )
-    assert s2.normalized_database_url.startswith("postgresql+psycopg://")
-    assert s2.normalized_unpooled_url is not None and s2.normalized_unpooled_url.startswith("postgresql+psycopg://")
+    # 1. Verify default falls back to local SQLite when no DB env vars are set
+    s_default = Settings(_env_file=None)
+    assert s_default.database_url_source == "LOCAL_SQLITE_DEFAULT"
+    assert s_default.normalized_database_url.startswith("sqlite+pysqlite:///")
 
-    # Compile EVERY table, unique constraint, and index with PostgreSQL dialect
+    # 2. Verify Neon Vercel-prefixed env vars (ORB_FVG_SCREENER_DB_*) are picked up
+    s_prefixed = Settings(
+        _env_file=None,
+        ORB_FVG_SCREENER_DB_DATABASE_URL="postgresql://dummy_user:dummy_pass@ep-cool-pooler.neon.tech/neondb?sslmode=require",
+        ORB_FVG_SCREENER_DB_DATABASE_URL_UNPOOLED="postgres://dummy_user:dummy_pass@ep-cool.neon.tech/neondb",
+    )
+    assert s_prefixed.database_url_source == "ORB_FVG_SCREENER_DB_DATABASE_URL"
+    assert s_prefixed.normalized_database_url.startswith("postgresql+psycopg://")
+    assert "sslmode=require" in s_prefixed.normalized_database_url
+    assert s_prefixed.normalized_unpooled_url is not None
+    assert s_prefixed.normalized_unpooled_url.startswith("postgresql+psycopg://")
+    # Missing sslmode on *.neon.tech host is automatically added
+    assert "sslmode=require" in s_prefixed.normalized_unpooled_url
+
+    # 3. Verify explicit DATABASE_URL takes precedence over prefixed var, and blank DATABASE_URL falls back
+    s_override = Settings(
+        _env_file=None,
+        DATABASE_URL="postgres://u:p@ep-explicit.neon.tech/db?sslmode=require",
+        ORB_FVG_SCREENER_DB_DATABASE_URL="postgresql://u2:p2@ep-prefixed-pooler.neon.tech/db?sslmode=require",
+    )
+    assert s_override.database_url_source == "DATABASE_URL"
+    assert "ep-explicit.neon.tech" in s_override.normalized_database_url
+
+    s_blank = Settings(
+        _env_file=None,
+        DATABASE_URL="   ",
+        ORB_FVG_SCREENER_DB_DATABASE_URL="postgresql://u2:p2@ep-prefixed-pooler.neon.tech/db?sslmode=require&channel_binding=require",
+    )
+    assert s_blank.database_url_source == "ORB_FVG_SCREENER_DB_DATABASE_URL"
+    assert "channel_binding=require" in s_blank.normalized_database_url
+
+    # 4. Verify engine initializes cleanly (no real TCP connection made) for Neon pooled & unpooled URLs
+    pooled_eng = build_engine(s_prefixed.normalized_database_url)
+    assert pooled_eng.dialect.name == "postgresql"
+    assert pooled_eng.dialect.driver == "psycopg"
+    assert pooled_eng.pool._pre_ping is True
+    assert pooled_eng.pool.size() == 5
+    pooled_eng.dispose()
+
+    unpooled_eng = build_engine(s_prefixed.normalized_unpooled_url)
+    assert unpooled_eng.dialect.name == "postgresql"
+    unpooled_eng.dispose()
+
+    # 5. Compile EVERY table, unique constraint, and index with PostgreSQL dialect
     pg_dialect = postgresql.dialect()
     compiled_tables = []
     for table in Base.metadata.sorted_tables:
